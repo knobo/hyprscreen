@@ -1,0 +1,54 @@
+#!/bin/bash
+# Arrange Hyprland monitors left-to-right by their index (1-based).
+# Usage: hyprscreen 2 1      — put monitor 2 left, monitor 1 right
+#        hyprscreen 2 3 1    — put monitor 2 left, 3 middle, 1 right
+#        hyprscreen (no args) — list monitors with their indices
+
+set -euo pipefail
+
+monitors_json=$(hyprctl monitors -j)
+monitor_count=$(echo "$monitors_json" | jq 'length')
+
+# No arguments: list monitors
+if [[ $# -eq 0 ]]; then
+    echo "Connected monitors:"
+    echo "$monitors_json" | jq -r 'to_entries[] | "  \(.key + 1): \(.value.name)  \(.value.width)x\(.value.height)@\(.value.refreshRate | floor)Hz  scale=\(.value.scale)"'
+    echo ""
+    echo "Usage: hyprscreen <index> [index] ..."
+    echo "  Arrange monitors left-to-right in the given order."
+    exit 0
+fi
+
+# Validate arguments
+for idx in "$@"; do
+    if ! [[ "$idx" =~ ^[0-9]+$ ]] || (( idx < 1 || idx > monitor_count )); then
+        echo "Error: '$idx' is not a valid monitor index (1-$monitor_count)" >&2
+        exit 1
+    fi
+done
+
+# Check for duplicates
+sorted=($(printf '%s\n' "$@" | sort))
+unique=($(printf '%s\n' "$@" | sort -u))
+if [[ ${#sorted[@]} -ne ${#unique[@]} ]]; then
+    echo "Error: duplicate monitor index" >&2
+    exit 1
+fi
+
+# Place monitors left-to-right
+x=0
+for idx in "$@"; do
+    i=$((idx - 1))
+    name=$(echo "$monitors_json" | jq -r ".[$i].name")
+    width=$(echo "$monitors_json" | jq -r ".[$i].width")
+    height=$(echo "$monitors_json" | jq -r ".[$i].height")
+    rate=$(echo "$monitors_json" | jq -r ".[$i].refreshRate | floor")
+    scale=$(echo "$monitors_json" | jq -r ".[$i].scale")
+
+    echo "  $name → ${width}x${height}@${rate} at ${x}x0 scale=${scale}"
+    hyprctl keyword monitor "$name,${width}x${height}@${rate},${x}x0,${scale}"
+
+    # Advance x by scaled width
+    scaled_width=$(echo "$width $scale" | awk '{printf "%d", $1/$2}')
+    x=$((x + scaled_width))
+done
